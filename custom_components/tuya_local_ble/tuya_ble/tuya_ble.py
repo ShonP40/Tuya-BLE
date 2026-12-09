@@ -1518,6 +1518,36 @@ class TuyaBLEDevice:
 
         self._fire_callbacks(datapoints)
 
+    def _raykube_action_source(self, data: bytes) -> int | None:
+        """Return the source of the last Raykube hc7n0urm lock action.
+
+        The lock sends time-stamped V4 frames after each action:
+            <4 bytes> <seq> 00 00 01 <timestamp:4> <dp_id> <dp_type> <len:2> <value>
+
+        Observed on a Raykube A1 Ultra (hc7n0urm):
+            DP16 (0x10, value)            -> manual (key or thumb turn)
+            DP20 (0x14, raw), code 0x05   -> smart key fob
+            DP20 (0x14, raw), code 0x04   -> app / BLE command (Home Assistant)
+        Mapped to a synthetic DP119 enum: 0 manual, 1 smartkey, 2 app.
+
+        Note: the lock only sends these frames over a live BLE session; an
+        action done while disconnected may not report its source.
+        """
+        if self.product_id != "hc7n0urm" or len(data) < 17:
+            return None
+        if data[5:8] != b"\x00\x00\x01":
+            return None
+        dp_id = data[12]
+        if dp_id == 0x10:
+            return 0
+        if dp_id == 0x14 and data[13] == 0x00:
+            code = data[16]
+            if code == 0x05:
+                return 1
+            if code == 0x04:
+                return 2
+        return None
+
     def _parse_raykube_datapoints_v4(self, data: bytes) -> None:
         """Parse Raykube/TuyaOS FD50 command-style V4 datapoint payloads.
 
@@ -1530,6 +1560,17 @@ class TuyaBLEDevice:
         malformed/unknown frames instead of raising.
         """
         datapoints: list[TuyaBLEDataPoint] = []
+        # Raykube hc7n0urm: source of the last lock action (synthetic DP119).
+        source = self._raykube_action_source(data)
+        if source is not None:
+            self._datapoints._update_from_device(
+                119,
+                time.time(),
+                0,
+                TuyaBLEDataPointType.DT_ENUM,
+                source,
+            )
+            datapoints.append(self._datapoints[119])
         # CTL20H initial bulk status snapshot.
         # DP8 is battery percentage encoded as a 4-byte Tuya VALUE.
         # DP47 is the physical lock state: 0=locked, 1=unlocked.

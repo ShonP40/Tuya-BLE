@@ -209,6 +209,14 @@
             "not_charging": "Not Charging"
           }
         },
+        "last_action_source": {
+          "name": "Last action source",
+          "state": {
+            "manual": "Manual",
+            "smartkey": "Smart key",
+            "app": "App"
+          }
+        },
         "battery_state": {
           "name": "Battery state",
           "state": {

@@ -262,6 +262,16 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                         "mdi:battery-alert",
                     ],
                 ),
+                TuyaBLESensorMapping(
+                    # Synthetic DP119, see _raykube_action_source.
+                    dp_id=119,
+                    description=SensorEntityDescription(
+                        key="last_action_source",
+                        icon="mdi:gesture-tap",
+                        device_class=SensorDeviceClass.ENUM,
+                        options=["manual", "smartkey", "app"],
+                    ),
+                ),
             ],
             "j3n6jw2y":  # model e1n2uw7o
             [
