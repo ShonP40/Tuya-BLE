@@ -1518,6 +1518,59 @@ class TuyaBLEDevice:
 
         self._fire_callbacks(datapoints)
 
+    # Raykube hc7n0urm: source of the last lock action, as synthetic DP119.
+    # 0 = manual, 1 = smartkey, 2 = app (Home Assistant).
+    # Only signals that arrive every time, at the moment of the action:
+    #   app      : Home Assistant sends a lock/unlock command;
+    #   smartkey : the lock reports DP71 (accepted fob press) while Home
+    #              Assistant sent no command in the last window;
+    #   manual   : the lock state changes with no command and no smartkey
+    #              in the last window (inferred).
+    # The time-stamped DP16/DP20 record frames are not used: they often
+    # arrive late (20 s+) or not at all.
+    RAYKUBE_ACTION_WINDOW_S = 20.0
+
+    def _raykube_set_action_source(self, source: int) -> TuyaBLEDataPoint:
+        self._datapoints._update_from_device(
+            119, time.time(), 0, TuyaBLEDataPointType.DT_ENUM, source
+        )
+        return self._datapoints[119]
+
+    def _raykube_note_command(self) -> None:
+        """Home Assistant is sending a lock or unlock command."""
+        if self.product_id != "hc7n0urm":
+            return
+        self._raykube_command_ts = time.time()
+        self._fire_callbacks([self._raykube_set_action_source(2)])
+
+    def _raykube_smartkey(self, data: bytes) -> TuyaBLEDataPoint | None:
+        """DP71 frame (<4> <seq> 00 00 47 ...) with no recent HA command."""
+        if self.product_id != "hc7n0urm" or len(data) < 8:
+            return None
+        if data[5:8] != b"\x00\x00\x47":
+            return None
+        now = time.time()
+        if now - getattr(self, "_raykube_command_ts", 0.0) < self.RAYKUBE_ACTION_WINDOW_S:
+            return None  # echo of our own unlock
+        self._raykube_smartkey_ts = now
+        return self._raykube_set_action_source(1)
+
+    def _raykube_lock_state_changed(self, locked: bool) -> TuyaBLEDataPoint | None:
+        """State change with no recent command or smartkey: manual."""
+        if self.product_id != "hc7n0urm":
+            return None
+        previous = getattr(self, "_raykube_last_locked", None)
+        self._raykube_last_locked = locked
+        if previous is None or previous == locked:
+            return None
+        recent = max(
+            getattr(self, "_raykube_command_ts", 0.0),
+            getattr(self, "_raykube_smartkey_ts", 0.0),
+        )
+        if time.time() - recent < self.RAYKUBE_ACTION_WINDOW_S:
+            return None
+        return self._raykube_set_action_source(0)
+
     def _parse_raykube_datapoints_v4(self, data: bytes) -> None:
         """Parse Raykube/TuyaOS FD50 command-style V4 datapoint payloads.
 
@@ -1530,6 +1583,10 @@ class TuyaBLEDevice:
         malformed/unknown frames instead of raising.
         """
         datapoints: list[TuyaBLEDataPoint] = []
+        # Raykube hc7n0urm: accepted smart key press (synthetic DP119).
+        dp_source = self._raykube_smartkey(data)
+        if dp_source is not None:
+            datapoints.append(dp_source)
         # CTL20H initial bulk status snapshot.
         # DP8 is battery percentage encoded as a 4-byte Tuya VALUE.
         # DP47 is the physical lock state: 0=locked, 1=unlocked.
@@ -1631,6 +1688,10 @@ class TuyaBLEDevice:
                         1 if value else 0,
                     )
                     datapoints.append(self._datapoints[118])
+                    # Raykube hc7n0urm: inferred manual action (synthetic DP119).
+                    dp_manual = self._raykube_lock_state_changed(not value)
+                    if dp_manual is not None:
+                        datapoints.append(dp_manual)
                     parsed_ranges.append((pos, typed_next_pos))
                     pos = typed_next_pos
                     continue
@@ -2268,6 +2329,8 @@ class TuyaBLEDevice:
 
     async def _send_datapoints(self, datapoint_ids: list[int]) -> None:
         """Send new values of datapoints to the device."""
+        if self.product_id == "hc7n0urm" and (6 in datapoint_ids or 46 in datapoint_ids):
+            self._raykube_note_command()
         if self.product_id in ("hc7n0urm", "y2yaegze", "nglqaett", "qymgyczo", "2ufqcqqi") and 6 in datapoint_ids:
             # This battery lock may be disconnected after Home Assistant startup,
             # so protocol_version can still be unknown here. The FD50 V4 path
