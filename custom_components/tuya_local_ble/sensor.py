@@ -263,7 +263,8 @@ mapping: dict[str, TuyaBLECategorySensorMapping] = {
                     ],
                 ),
                 TuyaBLESensorMapping(
-                    # Synthetic DP119, see _raykube_action_source.
+                    # Synthetic DP119, see _raykube_* in tuya_ble.py.
+                    # Attribute "timestamp": time of the last action.
                     dp_id=119,
                     description=SensorEntityDescription(
                         key="last_action_source",
@@ -634,6 +635,11 @@ class TuyaBLESensor(TuyaBLEEntity, SensorEntity):
             self._mapping.getter(self)
         else:
             datapoint = self._device.datapoints[self._mapping.dp_id]
+            if datapoint and self._mapping.dp_id == 119:
+                # Changes on every action, even when the source is the same.
+                self._attr_extra_state_attributes = {
+                    "timestamp": round(datapoint.timestamp, 3)
+                }
             if datapoint:
                 if datapoint.type == TuyaBLEDataPointType.DT_ENUM:
                     if self.entity_description.options is not None:
