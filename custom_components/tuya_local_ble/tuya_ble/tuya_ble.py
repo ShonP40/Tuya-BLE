@@ -1433,6 +1433,9 @@ class TuyaBLEDevice:
                     1 if value else 0,
                 )
                 datapoints.append(self._datapoints[118])
+                dp_manual = self._raykube_lock_state_changed(not value)
+                if dp_manual is not None:
+                    datapoints.append(dp_manual)
 
         self._fire_callbacks(datapoints)
         return True
@@ -1514,6 +1517,10 @@ class TuyaBLEDevice:
                     1,
                 )
                 datapoints.append(self._datapoints[118])
+                if self.product_id == "hc7n0urm":
+                    dp_manual = self._raykube_lock_state_changed(False)
+                    if dp_manual is not None:
+                        datapoints.append(dp_manual)
             pos = next_pos
 
         self._fire_callbacks(datapoints)
@@ -1643,6 +1650,9 @@ class TuyaBLEDevice:
                         state_raw,
                     )
                     datapoints.append(self._datapoints[118])
+                    dp_manual = self._raykube_lock_state_changed(not bool(state_raw))
+                    if dp_manual is not None:
+                        datapoints.append(dp_manual)
         pos = 0
         parsed_ranges: list[tuple[int, int]] = []
 
